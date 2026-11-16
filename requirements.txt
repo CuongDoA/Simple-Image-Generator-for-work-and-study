@@ -1,0 +1,20 @@
+# CUDA build of PyTorch (RTX 4060). Install with:
+#   .venv\Scripts\pip install -r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cu126
+
+# --- Inference ---
+torch>=2.6
+diffusers>=0.32
+transformers>=4.46
+accelerate>=1.0
+peft>=0.13
+safetensors>=0.4
+
+# --- Web ---
+fastapi>=0.115
+uvicorn[standard]>=0.32
+python-multipart>=0.0.12
+pydantic>=2.9
+
+# --- Images ---
+pillow>=11.0

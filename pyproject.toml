@@ -1,0 +1,22 @@
+[project]
+name = "imagegen"
+version = "0.1.0"
+description = "Local text-to-image / image-to-image app (diffusers + FastAPI)"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["backend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+pythonpath = ["backend"]
+asyncio_mode = "auto"
+markers = [
+    "gpu: needs CUDA and real weights in models/ (run with: pytest -m gpu)",
+]
+addopts = "-m 'not gpu'"

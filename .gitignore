@@ -1,0 +1,72 @@
+# =====================================================================
+#  SECURITY / PRIVACY — never commit
+# =====================================================================
+
+# Claude Code local state (settings, permissions, session data, skills)
+.claude/
+
+# Private user data: SQLite history (prompts), uploaded img2img inputs, thumbnails
+data/
+# Generated images (may be private)
+outputs/
+# Any database file, anywhere
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Secrets & credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+secrets/
+credentials*.json
+**/.huggingface/
+hf_token*
+config/settings.local.toml
+config/*.local.*
+
+# Logs (may contain prompts, file paths, stack traces)
+logs/
+*.log
+
+# Model weights: large, licensed, and may carry pickled code — never commit
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+*.gguf
+*.onnx
+models/**
+!models/**/
+!models/**/.gitkeep
+
+# =====================================================================
+#  Build / tooling
+# =====================================================================
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+node_modules/
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
