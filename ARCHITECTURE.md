@@ -4,8 +4,8 @@
 > `/flow-mapper` again instead. Notes outside the markers are preserved.
 
 <!-- flow-mapper:begin -->
-**Snapshot:** 2026-11-17 · commit `779bc93` (dirty) · 7 implemented / 17 stub / 4 planned components
-— tầng `api` cho generate/jobs/catalog đã implement và có test (63 pass, 3 xfail); từ hàng đợi trở xuống (jobs, engine, storage, registry, ws, main) vẫn là stub. Frontend và `scripts/fetch_configs.py` chưa có.
+**Snapshot:** 2026-11-18 · commit `f770f98` (dirty) · 9 implemented / 15 stub / 4 planned components
+— toàn bộ tầng `api` (generate, jobs, catalog, history, WebSocket) đã implement và có test (99 pass, 3 xfail); từ hàng đợi trở xuống (jobs, engine, storage, registry) và `main.py`/`config.py` vẫn là stub. Frontend và `scripts/fetch_configs.py` chưa có.
 
 **Legend:** solid = implemented · gray = stub · dashed = planned (not in code yet)
 
@@ -23,8 +23,8 @@ flowchart LR
     subgraph api["api/"]
       api_generate["generate.py<br/>/api/generate/*, /api/jobs/*"]:::impl
       api_catalog["catalog.py<br/>/api/models, /api/loras, /api/health"]:::impl
-      api_history["history.py<br/>/api/history"]:::stub
-      api_ws["ws.py<br/>/ws/events"]:::stub
+      api_history["history.py<br/>/api/history"]:::impl
+      api_ws["ws.py<br/>/ws/events, Origin check"]:::impl
     end
     subgraph jobs["jobs/"]
       jobs_queue["queue.py<br/>JobManager"]:::stub
@@ -79,7 +79,8 @@ flowchart LR
   api_catalog --> reg_catalog
   api_history -- "search / get / delete" --> sto_history
   api_history -- "delete_image" --> sto_files
-  api_ws -- "subscribe" --> jobs_events
+  api_ws -- "subscribe / unsubscribe" --> jobs_events
+  api_ws -- "list_jobs (snapshot)" --> jobs_queue
 
   jobs_queue -- "next_job" --> jobs_worker
   jobs_queue -- "QUEUED / CANCELLED" --> jobs_events
@@ -132,7 +133,7 @@ sequenceDiagram
   participant M as main.py static /outputs
 
   Note over A,R: implemented (api/generate.py), registry still a stub
-  Note over Q,M: stubs from the queue onward (placeholder returns), UI is planned
+  Note over Q,M: stubs from the queue onward except api/ws.py (implemented), UI is planned
   U->>V: click Generate
   V->>C: prompt, params, checkpoint_id, loras
   C->>A: POST /api/generate/txt2img (Txt2ImgRequest)
@@ -149,7 +150,7 @@ sequenceDiagram
     A->>Q: submit(GenerationRequest)
     Q->>B: publish QUEUED
     A-->>C: 202 JobAccepted(job_id, position)
-    Note over C,B: WS /ws/events opened at page load, first message is a jobs snapshot
+    Note over C,B: WS /ws/events opened at page load (Origin must be localhost or 127.0.0.1, else close 1008), first message is a jobs snapshot
     Q->>W: next_job()
     W->>B: publish STARTED (and LOADING_MODEL if checkpoint changes)
     W->>E: generate(request, _progress_callback)
@@ -206,8 +207,8 @@ sequenceDiagram
 | deps | `backend/imagegen/api/deps.py` | implemented (6 tests) | Lấy singleton từ `app.state` |
 | generate + jobs API | `backend/imagegen/api/generate.py` | implemented (46 tests + 3 xfail) | txt2img, img2img, list/get/cancel job, `build_request` |
 | catalog API | `backend/imagegen/api/catalog.py` | implemented (11 tests) | models, loras, rescan, health |
-| history API | `backend/imagegen/api/history.py` | stub 4/4 | search, detail, delete |
-| WebSocket | `backend/imagegen/api/ws.py` | stub 2/2 | `/ws/events`, kiểm tra Origin, `event_to_message` |
+| history API | `backend/imagegen/api/history.py` | implemented (17 tests) | search, detail, delete |
+| WebSocket | `backend/imagegen/api/ws.py` | implemented (19 tests) | `/ws/events`, kiểm tra Origin, `event_to_message` |
 | job models | `backend/imagegen/jobs/models.py` | implemented (data) | GenerationJob, JobEvent, JobStatus, EventType |
 | job queue | `backend/imagegen/jobs/queue.py` | stub 8/8 | FIFO thread-safe, max_pending, cancel |
 | event bus | `backend/imagegen/jobs/events.py` | stub 6/6 | Thread sang asyncio bằng `call_soon_threadsafe` |
@@ -233,8 +234,9 @@ Khi đọc code, tôi xác nhận: torch/diffusers chỉ được import dưới
 ## 5. Open questions / drift
 - `api/catalog.py::health` đã đọc `app.state.gpu_status` (mặc định khi chưa có). Phía ghi vẫn thiếu: `GpuWorker` chưa có tham số nhận đối tượng này, cần bổ sung khi cài đặt worker/lifespan.
 - Ánh xạ lỗi domain sang HTTP (404 thiếu model, 429 hàng đợi đầy, 404 hủy job lạ) phụ thuộc `main.register_exception_handlers` (stub). Hiện các lỗi này trả 500, có 3 test `xfail(strict)` chờ sẵn.
-- `api/deps.py::get_events` khai báo `request: Request`, nhưng `ws.events_socket` là WebSocket: nếu dùng `Depends(get_events)` ở đó thì phải đổi tham số sang `HTTPConnection` (hoặc ws đọc thẳng `websocket.app.state.events`).
+- `ws.events_socket` đọc thẳng `websocket.app.state.events/jobs`, nên `api/deps.py::get_events` hiện không được ai dùng (giữ lại hoặc xóa khi chốt).
+- WebSocket đã chạy được nhưng chưa có event thật: `jobs/events.py::EventBus` vẫn là stub (`subscribe` chưa đăng ký queue, `publish` chưa đẩy sang loop). Test dùng `FakeEventBus` có cùng API.
+- Kiểm tra Origin chỉ so hostname (`localhost`/`127.0.0.1`), không so cổng: một dev server khác trên máy (vd `http://localhost:9999`) vẫn kết nối được.
 - `img2img`: docstring yêu cầu xóa file upload nếu enqueue lỗi; `OutputStore` chưa có method xóa upload nên chưa làm.
 - `storage/migrations/001_initial.sql` chưa tồn tại; schema mới chỉ được mô tả trong docstring của `db.apply_migrations`.
-- `ws.events_socket` là stub nên hiện chưa `accept()`: client kết nối sẽ treo cho tới khi hàm này được cài đặt.
 <!-- flow-mapper:end -->
