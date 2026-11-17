@@ -3,6 +3,13 @@
 Local-only image generation app (txt2img, img2img, LoRA management, history).
 Design: `docs/superpowers/specs/2026-11-16-imagegen-foundation-design.md`. Plans: `docs/superpowers/plans/`.
 
+## Architecture map — read first
+- **Before changing the main flow, read `ARCHITECTURE.md`.** The main flow is anything on the Generate path:
+  API routes, the job queue/worker, engine pipelines, LoRA, preview/progress events, storage writes, the WebSocket, or the frontend generate view.
+  It holds the System Architecture and the Generate sequence diagrams, plus the implemented/planned status of each component.
+- If the code disagrees with the map, trust the code, and say so.
+- After finishing a major feature or a plan task that changes that flow, run `/flow-mapper` to regenerate `ARCHITECTURE.md`, then commit it together with the change.
+
 ## Hardware (hard limits)
 - Windows 11, **NVIDIA RTX 4060 Laptop GPU, 8 GB VRAM**, single GPU, single user.
 - Every default must run without OOM on 8 GB. When you add a feature, state its VRAM impact.
@@ -11,6 +18,8 @@ Design: `docs/superpowers/specs/2026-11-16-imagegen-foundation-design.md`. Plans
 ## Architecture
 ```
 backend/imagegen/
+  domain.py  Shared pure types (ModelFamily, GenerationRequest, LoraSpec, ...). Imports nothing from imagegen.
+  config.py  Settings dataclasses + TOML loading.   main.py  App factory, lifespan wiring, static mounts.
   api/       FastAPI routers, WebSocket, pydantic schemas. No torch/diffusers imports.
   jobs/      Job queue, the single GPU worker thread, event bus (thread -> asyncio).
   engine/    diffusers only: pipeline manager, memory policy, txt2img, img2img, LoRA, preview.
@@ -21,7 +30,10 @@ models/ data/ outputs/   Runtime data, gitignored. Never commit weights or outpu
 ```
 Dependency direction (one way only):
 - `api -> jobs -> engine`; `api -> storage`, `api -> registry`; `jobs -> storage` (to record results).
-- `engine` must NOT import FastAPI, `storage` or `jobs`. It takes plain dataclasses in and returns PIL images + metadata out, and reports progress through a callback.
+- Every layer may import `imagegen.domain` and `imagegen.config`. `api` builds `GenerationRequest` from `domain`, never from `engine`.
+- `engine` must NOT import FastAPI, `storage`, `jobs` or `registry` (ids are resolved to paths in `api` via `registry`).
+- Only `main.lifespan` wires everything together, and it imports `engine` lazily.
+- `engine` takes plain dataclasses in and returns PIL images + metadata out, and reports progress through a callback.
 - Only the GPU worker thread in `jobs` may call into `engine`. Request handlers never run inference.
 
 ## VRAM / inference rules
@@ -46,6 +58,11 @@ Dependency direction (one way only):
 ## Server
 - Bind `127.0.0.1` only. Run uvicorn with `workers=1`, because GPU state lives in-process.
 - Settings: `config/settings.toml` (committed defaults) + `config/settings.local.toml` (gitignored override).
+
+## Stub convention (skeleton phase)
+- Unimplemented functions have a docstring with three sections, `Chức năng:` / `Hướng dẫn cài đặt:` / `Lưu ý kỹ thuật:`, and end with a typed placeholder `return`.
+- When you implement a function: follow its `Hướng dẫn cài đặt` steps, then **delete that section** and keep a normal docstring. `/flow-mapper` uses that section as the stub marker.
+- torch/diffusers are imported only under `TYPE_CHECKING` or lazily inside functions, so the app and tests import without them.
 
 ## Conventions
 - Python 3.13, venv at `.venv`. Lint with `ruff check backend`.

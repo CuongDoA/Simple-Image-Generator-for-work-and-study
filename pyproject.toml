@@ -5,7 +5,7 @@ description = "Local text-to-image / image-to-image app (diffusers + FastAPI)"
 requires-python = ">=3.11"
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py311"
 src = ["backend"]
 
