@@ -8,6 +8,8 @@ from typing import ClassVar, Literal
 import torch
 from torch import Tensor, nn
 
+from gen.common.latent import interpolation_weights, lerp, slerp
+
 InterpolationMode = Literal["linear", "slerp"]
 IMAGE_SHAPE: tuple[int, int, int] = (3, 64, 64)
 
@@ -72,30 +74,25 @@ class BaseGenerativeModel(nn.Module, ABC):
             Phần mở rộng: nội suy giữa hai vector nhiễu và sinh ảnh cho từng điểm. Trả `Tensor[steps, 3, 64, 64]`;
             frame đầu = `sample(z=z0)`, frame cuối = `sample(z=z1)`.
 
-        Hướng dẫn cài đặt:
-            1. `t = interpolation_weights(steps, device=z0.device)`.
-            2. `zs = lerp(z0, z1, t)` nếu `self.interpolation_mode == "linear"`, ngược lại `slerp(z0, z1, t)`.
-            3. `return self.sample(steps, z=zs)`.
-
         Lưu ý kỹ thuật:
             - `z0`, `z1` có shape `latent_shape` (không có batch).
             - DDPM nên ghi đè hàm này để dùng sampler tất định (DDIM, eta=0); nếu dùng sampler ngẫu nhiên thì nhiễu từng
               step khác nhau giữa các frame và dải ảnh sẽ không mượt.
         """
-        return torch.zeros((steps, *self.image_shape))
+        t = interpolation_weights(steps, device=z0.device)
+        zs = lerp(z0, z1, t) if self.interpolation_mode == "linear" else slerp(z0, z1, t)
+
+        return self.sample(steps, z=zs)
 
     def num_parameters(self, trainable_only: bool = True) -> int:
         """
         Chức năng:
             Đếm số tham số, ghi vào bảng benchmark (so sánh độ lớn model).
 
-        Hướng dẫn cài đặt:
-            1. `sum(p.numel() for p in self.parameters() if p.requires_grad or not trainable_only)`.
-
         Lưu ý kỹ thuật:
             - DCGAN: chỉ đếm generator khi báo "tham số để sinh ảnh"; benchmark ghi cả hai (xem `gen.eval.benchmark`).
         """
-        return 0
+        return sum(p.numel() for p in self.parameters() if p.requires_grad or not trainable_only)
 
     @property
     def device(self) -> torch.device:
@@ -103,10 +100,8 @@ class BaseGenerativeModel(nn.Module, ABC):
         Chức năng:
             Device hiện tại của model (CPU/CUDA), để `sample_latent` tạo nhiễu đúng chỗ.
 
-        Hướng dẫn cài đặt:
-            1. `return next(self.parameters()).device`.
-
         Lưu ý kỹ thuật:
             - Model không có tham số (không xảy ra với 3 model của đề) thì trả `torch.device("cpu")`.
         """
-        return torch.device("cpu")
+        first = next(self.parameters(), None)
+        return first.device if first is not None else torch.device("cpu")

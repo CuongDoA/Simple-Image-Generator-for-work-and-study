@@ -28,13 +28,10 @@ def checkpoint_path(root: Path, model: str, run: str, step: int) -> Path:
     Chức năng:
         Đường dẫn chuẩn `checkpoints/<model>/<run>/step_<N>.pt`, để mọi thành viên lưu cùng một kiểu.
 
-    Hướng dẫn cài đặt:
-        1. `return root / model / run / f"step_{step:07d}.pt"` (đệm số 0 để sắp xếp đúng theo tên).
-
     Lưu ý kỹ thuật:
         - Không tạo thư mục ở đây; `save_checkpoint` làm việc đó.
     """
-    return root
+    return root / model / run / f"step_{step:07d}.pt"
 
 
 def save_checkpoint(path: Path, model: nn.Module, optimizers: dict[str, torch.optim.Optimizer], step: int,
@@ -45,19 +42,29 @@ def save_checkpoint(path: Path, model: nn.Module, optimizers: dict[str, torch.op
     Chức năng:
         Lưu trạng thái huấn luyện để resume và để benchmark nạp lại.
 
-    Hướng dẫn cài đặt:
-        1. `path.parent.mkdir(parents=True, exist_ok=True)`.
-        2. Dựng dict thuần: model.state_dict(), {k: opt.state_dict()}, step, epoch, config, metrics, train_seconds,
-           train_peak_vram_mb, ema.state_dict() hoặc None.
-        3. Ghi ra `path.with_suffix(".tmp")` bằng `torch.save`, rồi `replace(path)` (ghi atomic, không để file hỏng
-           nếu bị ngắt).
-        4. Trả `path`.
-
     Lưu ý kỹ thuật:
         - Chỉ lưu tensor/số/chuỗi/dict/list: `load_checkpoint` dùng `weights_only=True`.
         - DDPM ~ vài chục MB/checkpoint; chỉ giữ vài checkpoint gần nhất nếu ổ đĩa đầy (việc của `gen.train`).
     """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint: dict[str, Any] = {
+        "model_state": model.state_dict(),
+        "optimizer_states": {k: opt.state_dict() for k, opt in optimizers.items()},
+        "step": int(step),
+        "epoch": int(epoch),
+        "config": config,
+        "metrics": dict(metrics or {}),
+        "train_seconds": float(train_seconds),
+        "train_peak_vram_mb": float(train_peak_vram_mb),
+        "ema_state": ema.state_dict() if ema is not None else None,
+    }
+
+    tmp_path = path.with_suffix(path.suffix + ".tmp") if path.suffix else path.with_suffix(".tmp")
+    torch.save(checkpoint, tmp_path)
+    tmp_path.replace(path)
+
     return path
+
 
 
 def load_checkpoint(path: Path, map_location: str | torch.device = "cpu") -> CheckpointData:
@@ -65,15 +72,16 @@ def load_checkpoint(path: Path, map_location: str | torch.device = "cpu") -> Che
     Chức năng:
         Nạp checkpoint an toàn.
 
-    Hướng dẫn cài đặt:
-        1. Không tồn tại thì raise `FileNotFoundError` kèm đường dẫn.
-        2. `raw = torch.load(path, map_location=map_location, weights_only=True)`.
-        3. Trả `CheckpointData(**raw)`; thiếu khóa bắt buộc thì raise `KeyError` có tên khóa.
-
     Lưu ý kỹ thuật:
         - `weights_only=True` chặn việc unpickle object tùy ý từ file người khác gửi (bảo mật khi chia sẻ qua drive).
     """
-    return CheckpointData(model_state={}, optimizer_states={}, step=0, epoch=0, config={})
+    if not path.exists():
+        raise FileNotFoundError(f"Checkpoint file not found: {path}")
+    raw = torch.load(path, map_location=map_location, weights_only= True)
+    try:
+        return CheckpointData(**raw)
+    except TypeError as exc:
+        raise KeyError(f"Invalid or missing checkpoint keys: {exc}") from exc
 
 
 def latest_checkpoint(run_dir: Path) -> Path | None:
@@ -81,10 +89,8 @@ def latest_checkpoint(run_dir: Path) -> Path | None:
     Chức năng:
         Tìm checkpoint mới nhất trong một run (dùng cho `--resume`).
 
-    Hướng dẫn cài đặt:
-        1. `sorted(run_dir.glob("step_*.pt"))`; rỗng thì None, ngược lại phần tử cuối.
-
     Lưu ý kỹ thuật:
         - Dựa vào tên file đệm số 0 của `checkpoint_path`.
     """
-    return None
+    found = sorted(run_dir.glob("step_*.pt")) if run_dir.is_dir() else []
+    return found[-1] if found else None

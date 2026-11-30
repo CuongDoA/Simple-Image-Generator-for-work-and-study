@@ -9,7 +9,7 @@ import torch
 from PIL import Image
 
 from gen.common.checkpoint import checkpoint_path
-from gen.common.config import load_config
+from gen.common.config import config_from_dict, config_to_dict, load_benchmark_config, load_config
 from gen.common.latent import interpolation_weights, lerp, slerp
 from gen.common.seed import make_generator
 from gen.common.viz import to_uint8
@@ -116,6 +116,48 @@ def test_load_config_rejects_unknown_keys_and_wrong_image_size(tmp_path: Path) -
         load_config(typo)
     with pytest.raises(ValueError):
         load_config(wrong)
+
+
+def _plain_leaves(value: object) -> list[str]:
+    """Paths of every leaf that is not a plain str/int/float/bool/None (what weights_only=True accepts)."""
+    if isinstance(value, dict):
+        return [f"{k}.{p}" for k, v in value.items() for p in _plain_leaves(v)]
+    if isinstance(value, (list, tuple)):
+        return [f"[{i}].{p}" for i, v in enumerate(value) for p in _plain_leaves(v)]
+    return [] if value is None or isinstance(value, (str, int, float, bool)) else [type(value).__name__]
+
+
+def test_config_dict_roundtrip_survives_a_weights_only_checkpoint(tmp_path: Path) -> None:
+    # Break caught: a Path/dataclass left in the dict -> torch.load(weights_only=True) refuses the checkpoint,
+    # or from_dict drops a field -> registry.load_model rebuilds a different model than was trained.
+    require_implemented(load_config, config_to_dict, config_from_dict)
+    cfg = load_config(Path("configs/ddpm.toml"), {"data.max_samples": 500, "model.lr": 1e-3})
+
+    data = config_to_dict(cfg)
+    torch.save({"config": data}, tmp_path / "c.pt")
+    restored = config_from_dict(torch.load(tmp_path / "c.pt", weights_only=True)["config"])
+
+    assert _plain_leaves(data) == []
+    assert data["data"]["root"] == "data" and data["experiment"]["output_dir"] == "checkpoints"
+    assert restored == cfg
+    assert isinstance(restored.data.root, Path) and isinstance(restored.experiment.output_dir, Path)
+    assert restored.model["lr"] == 1e-3 and restored.model["channel_mult"] == [1, 2, 2, 2]
+
+
+def test_load_config_rejects_override_of_unknown_key() -> None:
+    require_implemented(load_config)
+
+    with pytest.raises(TypeError):
+        load_config(Path("configs/vae.toml"), {"data.batchsize": 8})  # typo of batch_size
+
+
+def test_load_benchmark_config_rejects_more_lpips_pairs_than_exist(tmp_path: Path) -> None:
+    require_implemented(load_benchmark_config)
+    bad = tmp_path / "benchmark.toml"
+    bad.write_text("[benchmark]\nlpips_num_images = 4\nlpips_num_pairs = 7\n", encoding="utf-8")  # only 6 pairs
+
+    with pytest.raises(ValueError):
+        load_benchmark_config(bad)
 
 
 # ---------------- data ----------------

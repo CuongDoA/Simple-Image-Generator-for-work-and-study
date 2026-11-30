@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
+
+_T = TypeVar("_T")
+REQUIRED_IMAGE_SIZE = 64  # Đề tài 4: every model works on 64x64
+_SECTION_NAMES = ("experiment", "data", "train")
+_PATH_FIELDS: dict[str, frozenset[str]] = {
+    "experiment": frozenset({"output_dir"}),
+    "data": frozenset({"root"}),
+    "train": frozenset(),
+}
 
 
 @dataclass(slots=True)
@@ -65,18 +76,45 @@ def load_config(path: Path, overrides: dict[str, Any] | None = None) -> Experime
     Chức năng:
         Đọc `configs/<model>.toml` thành `ExperimentConfig`. `gen.train` gọi hàm này đầu tiên.
 
-    Hướng dẫn cài đặt:
-        1. `tomllib.load(open(path, "rb"))`.
-        2. Map bảng `[experiment]`, `[data]`, `[train]` sang dataclass tương ứng; `[model]` giữ nguyên dạng dict.
-        3. Áp `overrides` dạng khóa chấm (vd `{"data.max_samples": 1000, "train.max_steps": 200}`).
-        4. Đổi các trường path sang `Path`. Kiểm tra `data.image_size == 64` (đề yêu cầu 64×64), sai thì raise
-           `ValueError`.
-
     Lưu ý kỹ thuật:
         - Khóa lạ trong `[experiment]/[data]/[train]` thì raise (`TypeError` từ dataclass), không lặng lẽ bỏ qua:
           gõ sai tên khóa sẽ âm thầm làm hai lần chạy khác nhau.
     """
-    return ExperimentConfig(experiment=ExperimentSection(name="", model=""))
+    path = Path(path)
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+
+    unknown = set(raw) - {*_SECTION_NAMES, "model"}
+    if unknown:
+        raise TypeError(f"{path}: unknown table(s) {sorted(unknown)}; expected {[*_SECTION_NAMES, 'model']}")
+    if "experiment" not in raw:
+        raise ValueError(f"{path}: missing [experiment] table")
+
+    for key, value in (overrides or {}).items():
+        section, _, name = key.partition(".")
+        if not name or section not in (*_SECTION_NAMES, "model"):
+            raise TypeError(f"override {key!r}: expected '<section>.<key>' with section in "
+                            f"{[*_SECTION_NAMES, 'model']}")
+        raw.setdefault(section, {})[name] = value
+
+    cfg = ExperimentConfig(
+        experiment=_build_section(ExperimentSection, "experiment", raw["experiment"], path),
+        data=_build_section(DataSection, "data", raw.get("data", {}), path),
+        train=_build_section(TrainSection, "train", raw.get("train", {}), path),
+        model=dict(raw.get("model", {})),
+    )
+    if cfg.data.image_size != REQUIRED_IMAGE_SIZE:
+        raise ValueError(f"{path}: data.image_size must be {REQUIRED_IMAGE_SIZE}, got {cfg.data.image_size}")
+    return cfg
+
+
+def _build_section(cls: type[_T], section: str, values: dict[str, Any], source: Path | str) -> _T:
+    """Create one config dataclass, turning path fields into `Path` and naming the file on a bad key."""
+    kwargs = {k: Path(v) if k in _PATH_FIELDS[section] and v is not None else v for k, v in values.items()}
+    try:
+        return cls(**kwargs)
+    except TypeError as exc:
+        raise TypeError(f"{source}: [{section}] {exc}") from None
 
 
 def load_benchmark_config(path: Path = Path("configs/benchmark.toml")) -> BenchmarkConfig:
@@ -84,15 +122,31 @@ def load_benchmark_config(path: Path = Path("configs/benchmark.toml")) -> Benchm
     Chức năng:
         Đọc `configs/benchmark.toml` — bộ thông số đánh giá CHUNG cho cả 3 model.
 
-    Hướng dẫn cài đặt:
-        1. `tomllib.load`; lấy bảng `[benchmark]`; tạo `BenchmarkConfig(**table)`.
-        2. Đổi `speed_batch_sizes` sang tuple, các path sang `Path`.
-        3. Kiểm tra `lpips_num_pairs <= lpips_num_images * (lpips_num_images - 1) // 2`.
-
     Lưu ý kỹ thuật:
         - Đổi file này nghĩa là phải chạy lại benchmark cho CẢ 3 model (CLAUDE.md, "Benchmark rules").
     """
-    return BenchmarkConfig()
+    path = Path(path)
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+    if "benchmark" not in raw:
+        raise ValueError(f"{path}: missing [benchmark] table")
+
+    table = dict(raw["benchmark"])
+    for key in ("fid_stats_path", "output_dir"):
+        if key in table:
+            table[key] = Path(table[key])
+    if "speed_batch_sizes" in table:
+        table["speed_batch_sizes"] = tuple(int(b) for b in table["speed_batch_sizes"])
+    try:
+        cfg = BenchmarkConfig(**table)
+    except TypeError as exc:
+        raise TypeError(f"{path}: [benchmark] {exc}") from None
+
+    max_pairs = cfg.lpips_num_images * (cfg.lpips_num_images - 1) // 2
+    if cfg.lpips_num_pairs > max_pairs:
+        raise ValueError(f"{path}: lpips_num_pairs={cfg.lpips_num_pairs} but only {max_pairs} distinct pairs exist "
+                         f"among lpips_num_images={cfg.lpips_num_images}")
+    return cfg
 
 
 def config_to_dict(cfg: ExperimentConfig) -> dict[str, Any]:
@@ -100,13 +154,22 @@ def config_to_dict(cfg: ExperimentConfig) -> dict[str, Any]:
     Chức năng:
         Chuyển config sang dict thuần (chỉ str/int/float/bool/list/dict) để lưu trong checkpoint.
 
-    Hướng dẫn cài đặt:
-        1. `dataclasses.asdict(cfg)`; đổi mọi `Path` sang `str` (đệ quy).
-
     Lưu ý kỹ thuật:
         - Checkpoint nạp với `weights_only=True`, nên không được chứa `Path` hay dataclass.
+        - Path lưu dạng posix (`data/celeba`) để checkpoint tạo trên Windows vẫn đọc đúng trên máy khác.
     """
-    return {}
+    return _to_plain(dataclasses.asdict(cfg))
+
+
+def _to_plain(value: Any) -> Any:
+    """Recursively turn Path -> posix str and tuple -> list, leaving JSON-like values untouched."""
+    if isinstance(value, Path):
+        return value.as_posix()
+    if isinstance(value, dict):
+        return {k: _to_plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_to_plain(v) for v in value]
+    return value
 
 
 def config_from_dict(data: dict[str, Any]) -> ExperimentConfig:
@@ -114,10 +177,13 @@ def config_from_dict(data: dict[str, Any]) -> ExperimentConfig:
     Chức năng:
         Dựng lại `ExperimentConfig` từ dict đã lưu trong checkpoint (dùng khi `registry.load_model` cần build model).
 
-    Hướng dẫn cài đặt:
-        1. Ngược lại với `config_to_dict`: tạo từng section, đổi path về `Path`.
-
     Lưu ý kỹ thuật:
-        - Không có thêm lưu ý.
+        - Khóa lạ (checkpoint từ phiên bản config khác) thì raise `TypeError`, không lặng lẽ bỏ qua.
     """
-    return ExperimentConfig(experiment=ExperimentSection(name="", model=""))
+    source = "checkpoint config"
+    return ExperimentConfig(
+        experiment=_build_section(ExperimentSection, "experiment", data["experiment"], source),
+        data=_build_section(DataSection, "data", data.get("data", {}), source),
+        train=_build_section(TrainSection, "train", data.get("train", {}), source),
+        model=dict(data.get("model", {})),
+    )
