@@ -1,22 +1,21 @@
 [project]
-name = "imagegen"
+name = "gen"
 version = "0.1.0"
-description = "Local text-to-image / image-to-image app (diffusers + FastAPI)"
+description = "Đề tài 4: VAE, DCGAN and DDPM trained on CelebA 64x64, compared on FID, speed and LPIPS diversity"
 requires-python = ">=3.11"
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py311"
-src = ["backend"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend/tests"]
-pythonpath = ["backend"]
-asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
-    "gpu: needs CUDA and real weights in models/ (run with: pytest -m gpu)",
+    "gpu: needs CUDA (run with: pytest -m gpu)",
+    "data: needs CelebA under data/celeba (run with: pytest -m data)",
 ]
-addopts = "-m 'not gpu'"
+addopts = "-m 'not gpu and not data'"

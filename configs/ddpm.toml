@@ -1,0 +1,32 @@
+# Small DDPM — member C. Run: python -m gen.train --config configs/ddpm.toml [--max-samples 2000 --max-steps 300]
+[experiment]
+name = "ddpm-celeba64"
+model = "ddpm"
+seed = 42
+output_dir = "checkpoints"
+
+[data]
+root = "data"
+image_size = 64
+num_workers = 4
+batch_size = 64              # smaller: the UNet is the heaviest model on 8 GB
+
+[train]
+epochs = 30
+amp = true
+log_every = 100
+sample_every = 5000          # sampling 1000 steps is slow; sample less often
+ckpt_every = 5000
+grad_clip = 1.0
+
+[model]
+timesteps = 1000
+schedule = "linear"
+base_channels = 64
+channel_mult = [1, 2, 2, 2]
+num_res_blocks = 2
+attn_resolutions = [16]
+dropout = 0.1
+lr = 2e-4
+warmup_steps = 5000
+ema_decay = 0.999            # 0.9999 only pays off after hundreds of thousands of steps

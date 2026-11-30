@@ -5,17 +5,13 @@
 # Claude Code local state (settings, permissions, session data, skills)
 .claude/
 
-# Private user data: SQLite history (prompts), uploaded img2img inputs, thumbnails
+# Datasets (CelebA is ~1.4 GB and has its own license), FID statistics
 data/
-# Generated images (may be private)
+# Trained weights — share through the team drive, never through git
+checkpoints/
+# Generated samples, interpolation strips, benchmark outputs
 outputs/
-# Any database file, anywhere
-*.db
-*.db-journal
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
+runs/
 
 # Secrets & credentials
 .env
@@ -23,31 +19,22 @@ outputs/
 !.env.example
 *.pem
 *.key
-*.p12
-*.pfx
-*.crt
 secrets/
 credentials*.json
-**/.huggingface/
-hf_token*
-config/settings.local.toml
-config/*.local.*
 
-# Logs (may contain prompts, file paths, stack traces)
+# Logs
 logs/
 *.log
 
-# Model weights: large, licensed, and may carry pickled code — never commit
-*.safetensors
-*.ckpt
+# Weights / arrays anywhere in the tree
 *.pt
 *.pth
+*.ckpt
+*.safetensors
 *.bin
-*.gguf
 *.onnx
-models/**
-!models/**/
-!models/**/.gitkeep
+*.npz
+*.npy
 
 # =====================================================================
 #  Build / tooling
@@ -62,7 +49,7 @@ venv/
 *.egg-info/
 .coverage
 htmlcov/
-node_modules/
+.ipynb_checkpoints/
 
 # OS / editor
 Thumbs.db

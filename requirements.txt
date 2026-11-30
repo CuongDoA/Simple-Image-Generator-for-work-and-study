@@ -1,20 +1,26 @@
-# CUDA build of PyTorch (RTX 4060). Install with:
-#   .venv\Scripts\pip install -r requirements.txt
---extra-index-url https://download.pytorch.org/whl/cu126
+# Install in TWO steps (see TEAM_GUIDE.md):
+#   1) CUDA build of PyTorch, from the PyTorch index ONLY (with --extra-index-url pip silently picks the
+#      newer CPU-only wheel from PyPI on Windows):
+#        .venv\Scripts\pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cu132
+#      (cu132 needs an NVIDIA driver reporting CUDA >= 13.2 in `nvidia-smi`; with an older driver pick the matching
+#       torch/torchvision pair for an older CUDA index from https://pytorch.org/get-started/previous-versions/)
+#   2) .venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt
+#   Check: python -c "import torch; print(torch.__version__, torch.cuda.is_available())"  -> ...+cu132 True
 
-# --- Inference ---
+# --- Core (already satisfied by step 1; listed so pip check / fresh installs see them) ---
 torch>=2.6
-diffusers>=0.32
-transformers>=4.46
-accelerate>=1.0
-peft>=0.13
-safetensors>=0.4
-
-# --- Web ---
-fastapi>=0.115
-uvicorn[standard]>=0.32
-python-multipart>=0.0.12
-pydantic>=2.9
-
-# --- Images ---
+torchvision>=0.21
+numpy>=2.1
 pillow>=11.0
+tqdm>=4.66
+
+# --- Dataset download (torchvision's CelebA downloader uses gdown) ---
+gdown>=5.2
+
+# --- Evaluation ---
+torchmetrics[image]>=1.6   # FID (InceptionV3 via torch-fidelity)
+scipy>=1.14                # matrix square root for the Frechet distance
+lpips>=0.1.4               # diversity metric
+
+# --- Plots / sample grids ---
+matplotlib>=3.9

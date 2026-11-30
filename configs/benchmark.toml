@@ -1,0 +1,16 @@
+# Shared evaluation settings for ALL models (CLAUDE.md, "Benchmark rules").
+# Change only by PR, then re-run the benchmark for every model.
+[benchmark]
+eval_seed = 2026
+fid_num_samples = 10000
+fid_batch_size = 250
+fid_stats_path = "data/fid_stats/celeba64_test.npz"
+speed_batch_sizes = [1, 64]
+speed_warmup = 3
+speed_runs = 10
+lpips_net = "alex"
+lpips_num_images = 1000
+lpips_num_pairs = 2000
+interp_pairs = 8
+interp_steps = 10
+output_dir = "outputs/benchmark"

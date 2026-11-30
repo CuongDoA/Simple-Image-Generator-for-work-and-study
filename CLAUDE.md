@@ -1,57 +1,101 @@
-# ImageGen — Project Rules
+# Đề tài 4 — Generative Models (VAE, DCGAN, DDPM) — Project Rules
 
-Local-only image generation app (txt2img, img2img, LoRA management, history).
-Design: `docs/superpowers/specs/2026-11-16-imagegen-foundation-design.md`. Plans: `docs/superpowers/plans/`.
+Course project: implement and train three generative models **from scratch** on the **same dataset**,
+then compare them fairly on **FID**, **inference speed** and **diversity (LPIPS)**.
+Extension: latent-space interpolation.
+Team guide: `TEAM_GUIDE.md`. Architecture map: `ARCHITECTURE.md` (regenerate with `/flow-mapper`).
 
-## Hardware (hard limits)
-- Windows 11, **NVIDIA RTX 4060 Laptop GPU, 8 GB VRAM**, single GPU, single user.
-- Every default must run without OOM on 8 GB. When you add a feature, state its VRAM impact.
-- Model families supported: **SD1.5 and SDXL** (incl. Pony/Illustrious). No Flux/SD3 unless a new spec says so.
+## Architecture map — read first
+- Before changing a shared module (`gen/common`, `gen/data`, `gen/eval`, `gen/train.py`), read `ARCHITECTURE.md`.
+  It shows the two main flows: **Dataset → Train → Checkpoint** and **Checkpoint → Sample → Benchmark**.
+- If the code disagrees with the map, trust the code, and say so.
+- After finishing a model, a shared module, or a benchmark change, run `/flow-mapper`, then commit `ARCHITECTURE.md` with the change.
 
-## Architecture
+## Scope (hard)
+- Models are implemented by hand in PyTorch: **VAE** (`gen/vae`), **DCGAN** (`gen/dcgan`), **small DDPM** (`gen/ddpm`).
+  No pretrained generators, no `diffusers`, no Stable Diffusion in the core. (The old SD web app lives on branch `app/sd-inference`.)
+- Training input: images. Generation input: random noise (`z ~ N(0, I)` for VAE/DCGAN, `x_T ~ N(0, I)` for DDPM).
+- Ownership: one member per model package. Shared packages (`gen/common`, `gen/data`, `gen/eval`, `gen/train.py`, `configs/benchmark.toml`)
+  change only through a reviewed PR, because they define what "fair" means for all three.
+
+## Layout
 ```
-backend/imagegen/
-  api/       FastAPI routers, WebSocket, pydantic schemas. No torch/diffusers imports.
-  jobs/      Job queue, the single GPU worker thread, event bus (thread -> asyncio).
-  engine/    diffusers only: pipeline manager, memory policy, txt2img, img2img, LoRA, preview.
-  registry/  Scans models/, detects family (SD1.5/SDXL) and type from safetensors headers.
-  storage/   SQLite history, output files, PNG metadata, thumbnails, migrations/.
-frontend/    Vanilla JS ES modules + CSS, served statically. No framework, no build step.
-models/ data/ outputs/   Runtime data, gitignored. Never commit weights or outputs.
+gen/
+  data/celeba.py        CelebA 64x64 RGB in [-1,1], official train/valid/test split, --max-samples subset
+  common/base.py        BaseGenerativeModel: sample(), sample_latent(), interpolate()  <- the shared contract
+  common/latent.py      lerp / slerp
+  common/registry.py    model name -> (model class, build, train_step) via lazy import strings
+  common/{checkpoint,seed,viz,config,logger}.py
+  vae/  dcgan/  ddpm/   model.py (architecture) + train.py (build + train_step); ddpm also unet.py, schedule.py
+  train.py              single training entry point: python -m gen.train --config configs/<model>.toml
+  interpolate.py        extension: interpolation strips for every model
+  eval/{fid,speed,diversity,benchmark}.py   shared measurement; benchmark writes CSV + Markdown
+configs/{vae,dcgan,ddpm,benchmark}.toml
+tests/                  contract + unit tests (no dataset, no GPU needed by default)
+data/ checkpoints/ outputs/   gitignored runtime folders, created by the code (mkdir parents=True, exist_ok=True)
 ```
 Dependency direction (one way only):
-- `api -> jobs -> engine`; `api -> storage`, `api -> registry`; `jobs -> storage` (to record results).
-- `engine` must NOT import FastAPI, `storage` or `jobs`. It takes plain dataclasses in and returns PIL images + metadata out, and reports progress through a callback.
-- Only the GPU worker thread in `jobs` may call into `engine`. Request handlers never run inference.
+- `gen.data`, `gen.common` import nothing from the model packages or `gen.eval`.
+- Model packages (`gen.vae`, `gen.dcgan`, `gen.ddpm`) import only `gen.common` (never each other, never `gen.eval`, never `gen.data`).
+- `gen.eval` and `gen.train` reach models **only through `gen.common.registry`** and the `BaseGenerativeModel` interface.
+- `/flow-mapper`'s scanner checks these rules.
 
-## VRAM / inference rules
-- `torch_dtype=torch.float16` always. `pipe.enable_vae_slicing()` always.
-- SDXL: `pipe.enable_model_cpu_offload()`. SD1.5: `.to("cuda")` (offload is a config option). Never call `.to("cuda")` on a pipeline that uses cpu offload.
-- `enable_sequential_cpu_offload()` is a fallback only, never the default.
-- Enable VAE tiling when width or height > `memory.vae_tiling_above_px` (1024).
-- Keep **one checkpoint** loaded. Switching: drop references, `gc.collect()`, `torch.cuda.empty_cache()`, then load.
-- img2img reuses the loaded components via `AutoPipelineForImage2Image.from_pipe(...)`. Never load the weights twice.
-- SDXL VAE: use `models/vae/sdxl-vae-fp16-fix` if present, otherwise upcast the VAE to fp32 (avoids NaN/black images).
-- Attention: PyTorch SDPA (the default). Do not add xformers or bitsandbytes.
-- Catch `torch.cuda.OutOfMemoryError` per job: free memory, mark the job failed with a clear message, keep the worker alive.
-- Respect `memory.max_pixels`; reject larger requests in `api` validation.
-- LoRA: peft adapters (`load_lora_weights(adapter_name=...)`, `set_adapters`). Reject a LoRA whose family differs from the loaded checkpoint. Unload/disable adapters between jobs that don't use them.
+## The shared contract (every model must satisfy it)
+- `class <Model>(BaseGenerativeModel)` with `name: ClassVar[str]` and `interpolation_mode: ClassVar["linear" | "slerp"]`
+  (VAE `linear`; DCGAN and DDPM `slerp`).
+- `sample_latent(n, generator=None) -> Tensor[n, *latent_shape]` — the noise the model starts from (DDPM: `x_T`, shape `[3, 64, 64]`).
+- `sample(n, z=None, generator=None) -> Tensor[n, 3, 64, 64]`, float32, values in **[-1, 1]**, on the model's device,
+  run under `torch.inference_mode()` in eval mode. Same `z` ⇒ same output (DDPM: also fix the per-step noise with `generator`).
+- `interpolate(z0, z1, steps) -> Tensor[steps, 3, 64, 64]`; frame 0 equals `sample(z=z0)`, last frame equals `sample(z=z1)`.
+- `train_step(model, batch, optimizers, scaler) -> dict[str, float]` in `gen/<model>/train.py`; `build(cfg) -> (model, optimizers)`.
+- `tests/test_contract.py` checks all of this. A model is "ready to submit" only when its contract tests pass.
 
-## Offline rules
-- No network calls at runtime. Set `HF_HUB_OFFLINE=1` before importing diffusers/transformers.
-- Load checkpoints with `from_single_file(path, config=<models/configs/{sd15|sdxl}>, local_files_only=True)`.
-- `scripts/fetch_configs.py` is the only code allowed to touch the network, and it runs only at setup.
-- Frontend: no CDN links. Vendor any asset into `frontend/assets/`.
+## Data rules
+- Dataset: **CelebA**, official partitions (`list_eval_partition.txt`): train 162,770 / valid 19,867 / test 19,962.
+- Preprocessing is fixed in `gen/data/celeba.py` and identical for everyone: `CenterCrop(148) → Resize(64) → ToTensor → Normalize(0.5, 0.5)`.
+  Nobody adds model-specific augmentation in the shared loader (do it inside your own `train_step` if you must, and say so in the report).
+- `--max-samples N` takes a seeded random subset (same seed ⇒ same subset) for quick runs. Full runs use the full train split.
+- The **test** split is used only for FID reference statistics. Never train or tune on it.
 
-## Server
-- Bind `127.0.0.1` only. Run uvicorn with `workers=1`, because GPU state lives in-process.
-- Settings: `config/settings.toml` (committed defaults) + `config/settings.local.toml` (gitignored override).
+## Benchmark rules (fairness)
+All values live in `configs/benchmark.toml`; change them only by PR and re-run every model.
+- Seeds: training seed `42` in every model config; evaluation seed `2026`.
+- **FID**: InceptionV3 pool3 (2048-d) features from `torchmetrics`/`torch-fidelity`; reference statistics computed **once** from the full
+  CelebA test split with the shared transform and stored in `data/fid_stats/celeba64_test.npz`; **10,000** generated images per model.
+  Images go to the extractor as `uint8` RGB; the extractor resizes to 299 itself. Never compare FIDs computed with different settings.
+- **Speed**: `ms/image` at batch **1** and **64**, fp32, `model.eval()` + `torch.inference_mode()`, 3 warm-up runs, 10 timed runs,
+  `torch.cuda.synchronize()` around timing, peak VRAM via `torch.cuda.max_memory_allocated()` after `reset_peak_memory_stats()`.
+  DDPM is timed with its full sampler (T=1000); a DDIM variant may be reported as an extra row, never instead.
+  Plug the laptop in and use the same power mode for all models (thermals change speed).
+- **Diversity**: mean LPIPS (AlexNet) over **2,000** random distinct pairs drawn from **1,000** generated images (seeded). Higher = more diverse.
+- **Training budget** (team decision 2026-11-30): every model trains for the full epoch count in its config
+  (VAE 20, DCGAN 20, DDPM 30) — budgets are *not* equalised. Compute cost is compared instead: every checkpoint records
+  cumulative GPU wall-clock (`train_seconds`) and peak training VRAM (`train_peak_vram_mb`), and every benchmark row reports
+  epochs, steps, GPU-hours, training peak VRAM and parameter count next to FID / speed / LPIPS.
+
+## Hardware & VRAM
+- Windows 11, **RTX 4060 Laptop GPU, 8 GB VRAM**. Every default config must train without OOM on 8 GB.
+- Training may use AMP (`torch.autocast` fp16 + `GradScaler`); evaluation/benchmark runs in fp32.
+- On OOM: lower batch size in the config (and note it), don't change the shared loader.
+- DataLoader on Windows: entry points need `if __name__ == "__main__":`; use `persistent_workers=True` when `num_workers > 0`.
+
+## Network policy
+- Allowed to use the network: downloading CelebA, the InceptionV3 weights (torch-fidelity) and the LPIPS/AlexNet weights, once, at setup.
+- Training, sampling and benchmarking must run offline after setup.
+
+## Checkpoints & sharing
+- `checkpoints/<model>/<run>/step_<N>.pt` holds **state_dicts only** (model, optimizers, EMA, step, config dict, metrics).
+  Load with `torch.load(..., weights_only=True)`; never unpickle arbitrary objects.
+- Checkpoints and data are gitignored. Share final checkpoints through the team drive (see `TEAM_GUIDE.md`), never through git.
+
+## Stub convention (skeleton phase)
+- Unimplemented functions have a docstring with three sections, `Chức năng:` / `Hướng dẫn cài đặt:` / `Lưu ý kỹ thuật:`, and end with a typed placeholder `return`.
+- When you implement a function, follow its `Hướng dẫn cài đặt` steps, then **delete that section** and keep a normal docstring.
+  `/flow-mapper` and the contract tests use that section as the stub marker (contract tests for a stubbed function are skipped, not failed).
 
 ## Conventions
-- Python 3.13, venv at `.venv`. Lint with `ruff check backend`.
-- Tests: `pytest` (in `backend/tests/`, mirrors the package layout). Tests that need a real GPU and weights are marked `@pytest.mark.gpu` and are skipped by default (`pytest -m gpu` runs them). Unit tests use a fake engine, so the queue and API can be tested without CUDA.
-- Outputs: `outputs/YYYY-MM-DD/<id>.png`, with generation params embedded in the PNG text chunk and stored in SQLite.
-- Windows paths: use `pathlib`, never hard-coded separators.
-- `data/` and `outputs/` are fully gitignored (private prompts/images). The app must create every
-  runtime directory itself at startup (`mkdir(parents=True, exist_ok=True)`); never rely on them existing in the repo.
-- `.claude/` is gitignored. Never commit secrets, logs, databases, or weights (see `.gitignore`).
+- Python 3.13, venv at `.venv`. Lint: `ruff check .`. Tests: `pytest` (fast, CPU, synthetic tensors).
+  `@pytest.mark.gpu` = needs CUDA; `@pytest.mark.data` = needs CelebA on disk; both skipped by default.
+- Type hints everywhere; tensors document their shape in the docstring (`[B, 3, 64, 64]`).
+- Windows paths: `pathlib` only.
+- `.claude/` is gitignored. Never commit secrets, datasets, checkpoints, or generated images.

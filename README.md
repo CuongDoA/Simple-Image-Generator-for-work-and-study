@@ -1,22 +1,16 @@
-# ImageGen
+# Đề tài 4 — Mô hình sinh ảnh: VAE, DCGAN và DDPM
 
-Ứng dụng tạo ảnh chạy local (SD1.5 / SDXL), FastAPI + diffusers + JS thuần.
+Ba mô hình sinh ảnh tự cài đặt bằng PyTorch, huấn luyện trên **cùng một tập CelebA 64×64**, so sánh bằng **FID**,
+**tốc độ sinh ảnh** và **độ đa dạng (LPIPS)**. Phần mở rộng: nội suy không gian ẩn.
 
-> Trạng thái: mới có khung thư mục, chưa có logic.
+> Trạng thái: khung (skeleton) — các hàm có docstring hướng dẫn, chưa có logic.
 
-## Cài đặt (Windows, PowerShell)
+- Cài đặt, dataset, phân công, checklist nộp bài: **[TEAM_GUIDE.md](TEAM_GUIDE.md)**
+- Quy chuẩn kiến trúc và quy tắc benchmark công bằng: **[CLAUDE.md](CLAUDE.md)**
+- Sơ đồ luồng huấn luyện và đánh giá: **[ARCHITECTURE.md](ARCHITECTURE.md)**
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt -r requirements-dev.txt
-.venv\Scripts\python -c "import torch; print(torch.cuda.is_available())"   # phải ra True
+python -m gen.train --config configs/vae.toml --max-samples 2000 --max-steps 300   # chạy thử
+python -m gen.eval.benchmark --ckpt vae=... --ckpt dcgan=... --ckpt ddpm=...        # so sánh
+python -m pytest                                                                    # kiểm tra contract
 ```
-
-## Đặt weights
-| Loại | Thư mục |
-|---|---|
-| Checkpoint `.safetensors` | `models/checkpoints/` |
-| LoRA `.safetensors` | `models/loras/` |
-| VAE (vd. `sdxl-vae-fp16-fix`) | `models/vae/` |
-| Config diffusers (cho chế độ offline) | `models/configs/` — tạo bằng `scripts/fetch_configs.py` (sẽ có sau) |
-
-Mẹo cho GPU 8 GB: trong NVIDIA Control Panel, đặt **CUDA – Sysmem Fallback Policy = Prefer No Sysmem Fallback**. Khi đó lúc tràn VRAM, app báo lỗi OOM ngay, thay vì âm thầm dùng RAM hệ thống và chậm đi hàng chục lần.

@@ -1,0 +1,26 @@
+# DCGAN — member B. Run: python -m gen.train --config configs/dcgan.toml [--max-samples 2000 --max-steps 300]
+[experiment]
+name = "dcgan-celeba64"
+model = "dcgan"
+seed = 42
+output_dir = "checkpoints"
+
+[data]
+root = "data"
+image_size = 64
+num_workers = 4
+batch_size = 128
+
+[train]
+epochs = 20
+amp = true
+log_every = 100
+sample_every = 1000
+ckpt_every = 5000
+
+[model]
+nz = 100
+ngf = 64
+ndf = 64
+lr = 2e-4                    # Radford et al. 2016
+label_smoothing = 0.1        # real label = 0.9 (one-sided)

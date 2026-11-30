@@ -1,0 +1,27 @@
+# VAE — member A. Run: python -m gen.train --config configs/vae.toml [--max-samples 2000 --max-steps 300]
+[experiment]
+name = "vae-celeba64"
+model = "vae"
+seed = 42                    # same training seed for every model (CLAUDE.md)
+output_dir = "checkpoints"
+
+[data]                       # MUST stay identical across vae/dcgan/ddpm, except batch_size (tests/test_configs.py)
+root = "data"
+image_size = 64
+num_workers = 4
+batch_size = 128
+
+[train]
+epochs = 20
+amp = true
+log_every = 100
+sample_every = 1000
+ckpt_every = 5000
+
+[model]
+latent_dim = 128
+base_channels = 32
+lr = 2e-4
+betas = [0.9, 0.999]
+beta = 1.0                   # KL weight
+kl_warmup_steps = 5000
