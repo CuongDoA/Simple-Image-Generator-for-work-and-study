@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
+
 import torch
+import torch.nn.functional as F
 from torch import Tensor, nn
 
 
@@ -11,14 +14,20 @@ def timestep_embedding(t: Tensor, dim: int, max_period: int = 10_000) -> Tensor:
     Chức năng:
         Embedding sinusoidal cho bước thời gian t (như positional encoding của Transformer). `[B]` → `[B, dim]`.
 
-    Hướng dẫn cài đặt:
-        1. `half = dim // 2`; `freqs = exp(-log(max_period) * arange(half) / half)`.
-        2. `args = t.float()[:, None] * freqs[None]`; trả `cat([cos(args), sin(args)], dim=1)` (pad 1 cột 0 nếu dim lẻ).
-
     Lưu ý kỹ thuật:
         - Tạo `freqs` trên cùng device với `t`.
     """
-    return torch.zeros(t.shape[0], dim)
+    half = dim //2
+    steps = torch.arange(half, dtype=torch.float32, device=t.device)
+    freqs = torch.exp(-math.log(max_period) * steps / half)
+    args = t[:, None].float() * freqs[None]
+    embedding = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
+    if dim % 2:
+        embedding = torch.cat(
+            [embedding, torch.zeros_like(embedding[:, :1])], dim=-1
+        )
+    return embedding
+ 
 
 
 class ResBlock(nn.Module):
@@ -29,33 +38,31 @@ class ResBlock(nn.Module):
         Chức năng:
             Khối residual có điều kiện theo thời gian.
 
-        Hướng dẫn cài đặt:
-            1. `super().__init__()`.
-            2. `norm1 = GroupNorm(32, in)`, `conv1 = Conv2d(in, out, 3, padding=1)`, `temb_proj = Linear(temb_dim,
-               out)`.
-            3. `norm2 = GroupNorm(32, out)`, `dropout`, `conv2 = Conv2d(out, out, 3, padding=1)`.
-            4. `skip = Conv2d(in, out, 1)` nếu `in != out`, ngược lại `Identity()`.
-
         Lưu ý kỹ thuật:
             - GroupNorm cần số kênh chia hết cho 32: base_channels phải là bội của 32 (hoặc giảm số nhóm khi test
               model tí hon).
         """
         super().__init__()
-        return None
+        self.norm1 = nn.GroupNorm(32, in_channels)
+        self.conv1 = nn.Conv2d(in_channels, out_channels, 3, padding=1)
+        self.temb_proj = nn.Linear(temb_dim, out_channels)
+        self.norm2 = nn.GroupNorm(32, out_channels)
+        self.dropout = nn.Dropout(dropout)
+        self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1)
+        self.skip = nn.Conv2d(in_channels, out_channels, 1) if in_channels != out_channels else nn.Identity()
 
     def forward(self, x: Tensor, temb: Tensor) -> Tensor:
         """
         Chức năng:
             `x [B, in, H, W]`, `temb [B, temb_dim]` → `[B, out, H, W]`.
 
-        Hướng dẫn cài đặt:
-            1. `h = conv1(silu(norm1(x)))`; `h = h + temb_proj(silu(temb))[:, :, None, None]`.
-            2. `h = conv2(dropout(silu(norm2(h))))`; trả `h + skip(x)`.
-
         Lưu ý kỹ thuật:
             - Không có thêm lưu ý.
         """
-        return x
+        h = self.conv1(F.silu(self.norm1(x)))
+        h = h + self.temb_proj(F.silu(temb))[:, :, None, None]
+        h = self.conv2(self.dropout(F.silu(self.norm2(h))))
+        return h + self.skip(x)
 
 
 class AttentionBlock(nn.Module):
@@ -66,29 +73,33 @@ class AttentionBlock(nn.Module):
         Chức năng:
             Self-attention giúp mô hình hóa quan hệ xa (vd hai mắt đối xứng trên khuôn mặt).
 
-        Hướng dẫn cài đặt:
-            1. `super().__init__()`; `norm = GroupNorm(32, c)`; `qkv = Conv2d(c, 3c, 1)`; `proj = Conv2d(c, c, 1)`.
-
         Lưu ý kỹ thuật:
             - Chỉ đặt ở 16×16: ở 64×64 ma trận attention 4096×4096 mỗi ảnh là quá nặng cho 8 GB.
         """
         super().__init__()
-        return None
+        self.norm = nn.GroupNorm(32, channels)
+        self.qkv = nn.Conv2d(channels, 3* channels, 1)
+        self.proj = nn.Conv2d(channels, channels, 1)
 
     def forward(self, x: Tensor) -> Tensor:
         """
         Chức năng:
             `[B, C, H, W]` → `[B, C, H, W]` (residual).
 
-        Hướng dẫn cài đặt:
-            1. `q, k, v = qkv(norm(x)).chunk(3, dim=1)`, mỗi cái reshape `[B, HW, C]` (q, v) / `[B, C, HW]` (k).
-            2. `h = F.scaled_dot_product_attention(q, k, v)` (SDPA, nhanh và tiết kiệm VRAM); reshape về `[B, C, H, W]`.
-            3. Trả `x + proj(h)`.
-
         Lưu ý kỹ thuật:
             - SDPA nhận q/k/v cùng layout `[B, heads, L, D]`; thêm chiều heads=1.
         """
-        return x
+        B, C, H, W = x.shape
+        q, k, v = self.qkv(self.norm(x)).chunk(3, dim = 1)
+        q = q.flatten(2).transpose(1, 2).unsqueeze(1)  # [B, 1, HW, C]
+        k = k.flatten(2).transpose(1, 2).unsqueeze(1)  # [B, 1, HW, C]  (SDPA computes q @ k^T itself)
+        v = v.flatten(2).transpose(1, 2).unsqueeze(1)  # [B, 1, HW, C]
+
+        h = F.scaled_dot_product_attention(q, k, v)    # [B, 1, HW, C]
+        h = h.squeeze(1).transpose(1, 2).reshape(B, C, H, W)
+
+        return x + self.proj(h)
+
 
 
 class UNet(nn.Module):
@@ -102,16 +113,6 @@ class UNet(nn.Module):
             UNet nhỏ kiểu DDPM: nhánh xuống (ResBlock ×num_res_blocks + Downsample), giữa (Res–Attn–Res),
             nhánh lên (ResBlock ×(num_res_blocks+1) có skip + Upsample), đầu ra GroupNorm → SiLU → Conv 3 kênh.
 
-        Hướng dẫn cài đặt:
-            1. `super().__init__()`; time MLP: `Linear(base, 4base) → SiLU → Linear(4base, 4base)`.
-            2. `conv_in = Conv2d(in_channels, base, 3, padding=1)`.
-            3. Nhánh xuống: với mỗi `mult` trong `channel_mult`, thêm `num_res_blocks` ResBlock (+ AttentionBlock nếu
-               độ phân giải hiện tại có trong `attn_resolutions`); lưu số kênh từng skip; Downsample (Conv s=2) trừ
-               mức cuối.
-            4. Giữa: ResBlock → AttentionBlock → ResBlock.
-            5. Nhánh lên: đối xứng, nối skip bằng `torch.cat`; Upsample (nearest ×2 + Conv) trừ mức cuối.
-            6. `conv_out = Conv2d(base, in_channels, 3, padding=1)`, khởi tạo trọng số bằng 0 (ổn định lúc đầu train).
-
         Lưu ý kỹ thuật:
             - Bài DDPM gốc dùng base=128 (~35.7M tham số cho 32×32); base=64 nhỏ hơn khoảng 4 lần. Đếm thật bằng
               `model.num_parameters()` và ghi vào báo cáo. Batch 64 + AMP dự kiến vừa 8 GB. Hết VRAM thì giảm batch
@@ -119,6 +120,62 @@ class UNet(nn.Module):
             - Đây là phần tốn thời gian nhất của cả đề: ước tính nhiều giờ trên RTX 4060 Laptop cho FID khá.
         """
         super().__init__()
+        self.base_channels = base_channels
+        time_dim = base_channels * 4
+        self.time_mlp = nn.Sequential(
+            nn.Linear(base_channels, time_dim),
+            nn.SiLU(),
+            nn.Linear(time_dim, time_dim),
+        )
+        # 3. Nhánh xuống
+        self.conv_in = nn.Conv2d(in_channels, base_channels, 3, padding= 1)
+        self.downs = nn.ModuleList()
+        skip_channels = [base_channels]
+        ch = base_channels
+        curr_res = image_size
+        for i, mult in enumerate(channel_mult):
+            out_ch = base_channels * mult
+            for _ in range(num_res_blocks):
+                layers = [ResBlock(ch, out_ch, time_dim, dropout=dropout)]
+                if curr_res in attn_resolutions:
+                    layers.append(AttentionBlock(out_ch))
+                self.downs.append(nn.ModuleList(layers))
+                ch = out_ch
+                skip_channels.append(ch)
+
+            if i != len(channel_mult) - 1:
+                self.downs.append(nn.ModuleList([nn.Conv2d(ch, ch, 3, stride=2, padding=1)]))
+                skip_channels.append(ch)
+                curr_res //= 2
+        # 4. Nhánh giữa
+        self.mid_block1 = ResBlock(ch, ch, time_dim, dropout=dropout)
+        self.mid_attn = AttentionBlock(ch)
+        self.mid_block2 = ResBlock(ch, ch, time_dim, dropout=dropout)
+
+        # 5. Nhánh lên (Upsampling path)
+        self.ups = nn.ModuleList()
+        for i, mult in reversed(list(enumerate(channel_mult))):
+            out_ch = base_channels * mult
+            for _ in range(num_res_blocks + 1):
+                skip_ch = skip_channels.pop()
+                layers = [ResBlock(ch + skip_ch, out_ch, time_dim, dropout=dropout)]
+                if curr_res in attn_resolutions:
+                    layers.append(AttentionBlock(out_ch))
+                self.ups.append(nn.ModuleList(layers))
+                ch = out_ch
+
+            if i != 0:
+                upsample = nn.Sequential(nn.Upsample(scale_factor=2, mode="nearest"), nn.Conv2d(ch, ch, 3, padding=1))
+                self.ups.append(nn.ModuleList([upsample]))
+                curr_res *= 2
+
+        # 6. Đầu ra: GroupNorm -> SiLU -> Conv (zero-init)
+        self.norm_out = nn.GroupNorm(num_groups=32, num_channels=ch)
+        self.act_out = nn.SiLU()
+        self.conv_out = nn.Conv2d(ch, in_channels, kernel_size=3, padding=1)
+        nn.init.zeros_(self.conv_out.weight)
+        nn.init.zeros_(self.conv_out.bias)
+         
         return None
 
     def forward(self, x: Tensor, t: Tensor) -> Tensor:
@@ -126,11 +183,29 @@ class UNet(nn.Module):
         Chức năng:
             Dự đoán nhiễu ε đã thêm vào `x_t` ở bước `t`.
 
-        Hướng dẫn cài đặt:
-            1. `temb = self.time_mlp(timestep_embedding(t, base))`.
-            2. `h = conv_in(x)`; đi nhánh xuống (lưu skip) → giữa → nhánh lên (pop skip) → conv_out.
-
         Lưu ý kỹ thuật:
             - Đầu ra cùng shape với `x`; KHÔNG có Tanh (ε không bị chặn trong [-1, 1]).
         """
-        return torch.zeros_like(x)
+        temb = self.time_mlp(timestep_embedding(t, self.base_channels))
+        h = self.conv_in(x)
+        hs = [h]
+
+        for stage in self.downs:
+            for layer in stage:
+                h = layer(h, temb) if isinstance(layer, ResBlock) else layer(h)
+            hs.append(h)
+
+        # 3. Nhánh giữa
+        h = self.mid_block1(h, temb)
+        h = self.mid_attn(h)
+        h = self.mid_block2(h, temb)
+
+        # 4. Nhánh lên & nối skip connections
+        for stage in self.ups:
+            if isinstance(stage[0], ResBlock):
+                h = torch.cat([h, hs.pop()], dim=1)
+            for layer in stage:
+                h = layer(h, temb) if isinstance(layer, ResBlock) else layer(h)
+
+        # 5. Đầu ra (không dùng Tanh)
+        return self.conv_out(self.act_out(self.norm_out(h)))

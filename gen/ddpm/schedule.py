@@ -16,15 +16,22 @@ def make_beta_schedule(kind: ScheduleKind, timesteps: int, beta_start: float = 1
     Chức năng:
         Tạo dãy β_t, shape `[T]`, float64.
 
-    Hướng dẫn cài đặt:
-        1. "linear": `torch.linspace(beta_start, beta_end, T, dtype=torch.float64)` (cấu hình gốc của DDPM, T=1000).
-        2. "cosine": theo Nichol & Dhariwal 2021 với s=0.008; kẹp β trong [0, 0.999].
-        3. Kind khác thì raise `ValueError`.
-
     Lưu ý kỹ thuật:
         - Tính bằng float64 rồi mới đổi float32 khi đăng ký buffer: tích lũy alpha_bar ở float32 bị sai số ở t lớn.
     """
-    return torch.zeros(timesteps, dtype=torch.float64)
+    linear = torch.linspace(beta_start, beta_end, timesteps, dtype=torch.float64)
+    cosine = torch.linspace(0, timesteps, timesteps + 1, dtype=torch.float64)
+    if kind == "linear":
+        return linear
+    elif kind == "cosine":
+        s = 0.008
+        alphas_cumprod = torch.cos(((cosine / timesteps) + s) / (1 + s) * torch.pi * 0.5) ** 2
+        alphas_cumprod = alphas_cumprod / alphas_cumprod[0]
+        betas = 1 - (alphas_cumprod[1:] / alphas_cumprod[:-1])
+        return torch.clip(betas, 0, 0.999)
+    else:
+        raise ValueError(f"Unknown schedule kind: {kind}")
+    
 
 
 def extract(values: Tensor, t: Tensor, shape: torch.Size) -> Tensor:
@@ -32,13 +39,12 @@ def extract(values: Tensor, t: Tensor, shape: torch.Size) -> Tensor:
     Chức năng:
         Lấy `values[t]` cho từng phần tử của batch, rồi reshape `[B, 1, 1, 1]` để nhân với ảnh.
 
-    Hướng dẫn cài đặt:
-        1. `out = values.gather(0, t)`; trả `out.view(t.shape[0], *([1] * (len(shape) - 1)))`.
-
     Lưu ý kỹ thuật:
         - `t` là `LongTensor[B]` cùng device với `values`.
     """
-    return torch.zeros(t.shape[0], *([1] * (len(shape) - 1)))
+    out = values.gather(0, t)
+    return out.view(t.shape[0], *([1] * (len(shape) - 1)))
+
 
 
 class DiffusionSchedule(nn.Module):
@@ -52,29 +58,31 @@ class DiffusionSchedule(nn.Module):
             Tính trước và đăng ký buffer: betas, alphas_cumprod, alphas_cumprod_prev, sqrt_alphas_cumprod,
             sqrt_one_minus_alphas_cumprod, sqrt_recip_alphas, posterior_variance.
 
-        Hướng dẫn cài đặt:
-            1. `super().__init__()`; `betas = make_beta_schedule(kind, timesteps)`.
-            2. `alphas = 1 - betas`; `alphas_cumprod = cumprod(alphas)`; `prev = F.pad(alphas_cumprod[:-1], (1, 0),
-               value=1.0)`.
-            3. `posterior_variance = betas * (1 - prev) / (1 - alphas_cumprod)`.
-            4. `self.register_buffer(name, tensor.float())` cho từng giá trị.
-
         Lưu ý kỹ thuật:
             - Dùng buffer (không phải Parameter): không train, nhưng tự đi theo `.to(device)` và vào state_dict.
         """
         super().__init__()
-        return None
+        self.timesteps = timesteps
+        betas = make_beta_schedule(kind, timesteps)
+        alphas = 1.0 - betas
+        alphas_cumprod = torch.cumprod(alphas, dim=0)
+        prev = torch.nn.functional.pad(alphas_cumprod[:-1], (1, 0), value=1.0)
+        posterior_variance = betas * (1.0 - prev) / (1.0 - alphas_cumprod)
+        self.register_buffer("betas", betas.float())
+        self.register_buffer("alphas_cumprod", alphas_cumprod.float())
+        self.register_buffer("alphas_cumprod_prev", prev.float())
+        self.register_buffer("sqrt_alphas_cumprod", torch.sqrt(alphas_cumprod).float())
+        self.register_buffer("sqrt_one_minus_alphas_cumprod", torch.sqrt(1.0 - alphas_cumprod).float())
+        self.register_buffer("sqrt_recip_alphas", torch.sqrt(1.0 / alphas).float())
+        self.register_buffer("posterior_variance", posterior_variance.float())
 
     def q_sample(self, x0: Tensor, t: Tensor, noise: Tensor) -> Tensor:
         """
         Chức năng:
             Forward process: `x_t = sqrt(ᾱ_t) · x0 + sqrt(1 − ᾱ_t) · ε`.
 
-        Hướng dẫn cài đặt:
-            1. `return extract(self.sqrt_alphas_cumprod, t, x0.shape) * x0 +
-               extract(self.sqrt_one_minus_alphas_cumprod, t, x0.shape) * noise`.
-
         Lưu ý kỹ thuật:
             - `t` chạy từ 0 tới T−1 (không phải 1..T như trong bài báo).
         """
-        return x0
+        return extract(self.sqrt_alphas_cumprod, t, x0.shape) * x0 + \
+                extract(self.sqrt_one_minus_alphas_cumprod, t, x0.shape) * noise

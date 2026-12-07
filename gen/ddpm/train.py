@@ -14,16 +14,20 @@ def build(cfg: ExperimentConfig) -> tuple[DDPM, dict[str, torch.optim.Optimizer]
     Chức năng:
         Dựng DDPM + optimizer AdamW cho UNet (không gồm EMA).
 
-    Hướng dẫn cài đặt:
-        1. Lấy các khóa kiến trúc từ `cfg.model` (`timesteps, schedule, base_channels, channel_mult, num_res_blocks,
-           attn_resolutions, dropout`), đổi list → tuple; `model = DDPM(**kwargs)`.
-        2. `opt = torch.optim.AdamW(model.unet.parameters(), lr=cfg.model["lr"], weight_decay=0.0)`.
-        3. Trả `(model, {"main": opt})`.
-
     Lưu ý kỹ thuật:
         - Chỉ đưa `model.unet.parameters()` vào optimizer, không phải `model.parameters()` (sẽ gồm cả EMA).
     """
-    return DDPM(), {}
+    timesteps = cfg.model["timesteps"]
+    schedule = cfg.model["schedule"]
+    base_channels = cfg.model["base_channels"]
+    channel_mult = tuple(cfg.model["channel_mult"])
+    num_res_blocks = cfg.model["num_res_blocks"]
+    attn_resolutions = tuple(cfg.model["attn_resolutions"])
+    dropout = cfg.model["dropout"]
+    model = DDPM(timesteps=timesteps, schedule=schedule, base_channels=base_channels, channel_mult=channel_mult,
+                 num_res_blocks=num_res_blocks, attn_resolutions=attn_resolutions, dropout=dropout)
+    opt = torch.optim.AdamW(model.unet.parameters(), lr=cfg.model["lr"], weight_decay=0.0)
+    return (model, {"main": opt})
 
 
 def ema_update(target: nn.Module, source: nn.Module, decay: float) -> None:
@@ -31,15 +35,16 @@ def ema_update(target: nn.Module, source: nn.Module, decay: float) -> None:
     Chức năng:
         Cập nhật trung bình động mũ: `θ_ema ← decay · θ_ema + (1 − decay) · θ`.
 
-    Hướng dẫn cài đặt:
-        1. Trong `torch.no_grad()`: `for e, s in zip(target.parameters(), source.parameters()): e.lerp_(s, 1 - decay)`.
-        2. Copy thẳng buffers (nếu có) từ source sang target.
-
     Lưu ý kỹ thuật:
         - decay 0.9999 là chuẩn với hàng trăm nghìn step; train ngắn (vài chục nghìn step) nên dùng 0.999,
           nếu không EMA chưa kịp "đuổi" kịp model và ảnh sẽ tệ.
     """
-    return None
+    with torch.no_grad():
+        for e, s in zip(target.parameters(), source.parameters(), strict=True):
+            e.lerp_(s, 1 - decay)
+        for eb, sb in zip(target.buffers(), source.buffers(), strict=True):
+            eb.copy_(sb)
+        
 
 
 def lr_at(step: int, base_lr: float, warmup_steps: int) -> float:
@@ -47,13 +52,12 @@ def lr_at(step: int, base_lr: float, warmup_steps: int) -> float:
     Chức năng:
         Warmup tuyến tính learning rate trong `warmup_steps` step đầu (như bài DDPM: 5000 step).
 
-    Hướng dẫn cài đặt:
-        1. `warmup_steps <= 0` thì trả `base_lr`; ngược lại `base_lr * min(1.0, (step + 1) / warmup_steps)`.
-
     Lưu ý kỹ thuật:
         - `train_step` gán giá trị này vào `param_group["lr"]` mỗi step.
     """
-    return base_lr
+    if warmup_steps <= 0:
+        return base_lr
+    return base_lr * min(1.0, (step + 1) / warmup_steps)
 
 
 def train_step(model: DDPM, batch: Tensor, optimizers: dict[str, torch.optim.Optimizer],
@@ -62,15 +66,21 @@ def train_step(model: DDPM, batch: Tensor, optimizers: dict[str, torch.optim.Opt
     Chức năng:
         Một bước tối ưu DDPM trên batch ảnh `[B, 3, 64, 64]`, rồi cập nhật EMA.
 
-    Hướng dẫn cài đặt:
-        1. `model.train()`; đặt lr = `lr_at(step, cfg.model["lr"], cfg.model.get("warmup_steps", 0))`.
-        2. `opt.zero_grad(set_to_none=True)`; autocast (`cfg.train.amp`): `loss = model.loss(batch)`.
-        3. `scaler.scale(loss).backward()`; `scaler.unscale_(opt)`; `clip_grad_norm_(model.unet.parameters(),
-           cfg.train.grad_clip or 1.0)`; `scaler.step(opt)`; `scaler.update()`.
-        4. `ema_update(model.ema_unet, model.unet, cfg.model["ema_decay"])`.
-        5. Trả `{"loss": ..., "lr": ...}`.
-
     Lưu ý kỹ thuật:
         - Clip gradient 1.0 như bài gốc; DDPM không clip dễ bị loss nhảy vọt (spike) khi dùng AMP.
     """
-    return {}
+    model.train()
+    lr = lr_at(step, cfg.model["lr"], cfg.model.get("warmup_steps", 0))
+    opt = optimizers["main"]
+    for g in opt.param_groups:
+        g["lr"] = lr
+    opt.zero_grad(set_to_none=True)
+    with torch.autocast(device_type=batch.device.type, dtype=torch.float16, enabled=cfg.train.amp and batch.is_cuda):
+        loss = model.loss(batch)
+    scaler.scale(loss).backward()
+    scaler.unscale_(opt)
+    nn.utils.clip_grad_norm_(model.unet.parameters(), cfg.train.grad_clip or 1.0)
+    scaler.step(opt)
+    scaler.update()
+    ema_update(model.ema_unet, model.unet, cfg.model["ema_decay"])
+    return {"loss": loss.item(), "lr": lr}

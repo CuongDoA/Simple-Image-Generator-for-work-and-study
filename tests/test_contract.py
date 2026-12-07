@@ -139,7 +139,11 @@ def test_train_step_returns_finite_metrics_and_updates_weights(name: str) -> Non
 
 @pytest.mark.parametrize("name", ["vae", "ddpm"])  # GAN losses do not decrease monotonically by design
 def test_loss_decreases_when_overfitting_one_batch(name: str) -> None:
-    overrides = {"lr": 1e-3, "warmup_steps": 0, "kl_warmup_steps": 0}
+    overrides: dict[str, object] = {"lr": 1e-3, "warmup_steps": 0, "kl_warmup_steps": 0}
+    if name == "ddpm":
+        # With the tiny T=10 the betas are so small that x_t is almost the clean image and eps is nearly unlearnable;
+        # a real-length schedule only changes training (no sampling here), so the test stays fast.
+        overrides["timesteps"] = 1000
     cfg, model, optimizers, train_step, scaler = _tiny_training_setup(name, **overrides)
     batch = torch.rand(8, 3, 64, 64, generator=_gen(6)) * 2 - 1
 
