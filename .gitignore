@@ -2,16 +2,34 @@
 #  SECURITY / PRIVACY — never commit
 # =====================================================================
 
-# Claude Code local state (settings, permissions, session data, skills)
-.claude/
+# Shared project rules and architecture map: always tracked, never ignored by any rule below.
+!/CLAUDE.md
+!/ARCHITECTURE.md
 
+# Claude Code local state (settings, permissions, session data, skills) — ignored,
+# EXCEPT the project skill /flow-mapper, shared so every member can regenerate ARCHITECTURE.md.
+# (Pattern "dir/*" + "!dir/sub/" is required: git cannot re-include a file whose parent dir is excluded.)
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/flow-mapper/
+
+# Runtime folders at the REPO ROOT only. The leading "/" matters: an unanchored "data/" also matched the
+# source package gen/data/, which silently kept gen/data/celeba.py out of git.
 # Datasets (CelebA is ~1.4 GB and has its own license), FID statistics
-data/
+/data/
 # Trained weights — share through the team drive, never through git
-checkpoints/
+/checkpoints/
 # Generated samples, interpolation strips, benchmark outputs
-outputs/
-runs/
+/outputs/
+/runs/
+
+# CelebA copied inside the source package: images and archives stay out of git;
+# celeba.py and the small CelebA metadata/statistics CSVs in gen/data/ are tracked.
+gen/data/img_align_celeba/
+gen/data/*.zip
+*.jpg
+*.jpeg
 
 # Secrets & credentials
 .env
@@ -23,7 +41,7 @@ secrets/
 credentials*.json
 
 # Logs
-logs/
+/logs/
 *.log
 
 # Weights / arrays anywhere in the tree

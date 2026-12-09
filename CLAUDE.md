@@ -86,7 +86,7 @@ All values live in `configs/benchmark.toml`; change them only by PR and re-run e
 ## Checkpoints & sharing
 - `checkpoints/<model>/<run>/step_<N>.pt` holds **state_dicts only** (model, optimizers, EMA, step, config dict, metrics).
   Load with `torch.load(..., weights_only=True)`; never unpickle arbitrary objects.
-- Checkpoints and data are gitignored. Share final checkpoints through the team drive (see `TEAM_GUIDE.md`), never through git.
+- Checkpoints and images are gitignored. Share final checkpoints through the team drive (see `TEAM_GUIDE.md`), never through git.
 
 ## Stub convention (skeleton phase)
 - Unimplemented functions have a docstring with three sections, `Chức năng:` / `Hướng dẫn cài đặt:` / `Lưu ý kỹ thuật:`, and end with a typed placeholder `return`.
@@ -98,4 +98,6 @@ All values live in `configs/benchmark.toml`; change them only by PR and re-run e
   `@pytest.mark.gpu` = needs CUDA; `@pytest.mark.data` = needs CelebA on disk; both skipped by default.
 - Type hints everywhere; tensors document their shape in the docstring (`[B, 3, 64, 64]`).
 - Windows paths: `pathlib` only.
-- `.claude/` is gitignored. Never commit secrets, datasets, checkpoints, or generated images.
+- Git: `CLAUDE.md`, `ARCHITECTURE.md` and `.claude/skills/flow-mapper/` are shared; the rest of `.claude/` is ignored.
+  `gen/data/` tracks `celeba.py` and the CelebA metadata CSVs; its images (`gen/data/img_align_celeba/`) are ignored.
+  Never commit secrets, images, checkpoints, or generated outputs.
