@@ -145,7 +145,10 @@ def test_loss_decreases_when_overfitting_one_batch(name: str) -> None:
         # a real-length schedule only changes training (no sampling here), so the test stays fast.
         overrides["timesteps"] = 1000
     cfg, model, optimizers, train_step, scaler = _tiny_training_setup(name, **overrides)
-    batch = torch.rand(8, 3, 64, 64, generator=_gen(6)) * 2 - 1
+    # Smooth images (8x8 noise upsampled): learnable structure. Pure per-pixel noise has none, so a small VAE
+    # correctly collapses to predicting the mean and its loss plateaus (~4100) instead of dropping.
+    coarse = torch.rand(8, 3, 8, 8, generator=_gen(6)) * 2 - 1
+    batch = torch.nn.functional.interpolate(coarse, size=64, mode="bilinear", align_corners=False)
 
     losses = [train_step(model, batch, optimizers, scaler, step, cfg)["loss"] for step in range(60)]
 

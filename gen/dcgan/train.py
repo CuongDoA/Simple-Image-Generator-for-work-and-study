@@ -11,7 +11,13 @@ from gen.dcgan.model import DCGAN, weights_init
 
 
 def discriminator_loss(real_logits: Tensor, fake_logits: Tensor, real_label: float = 1.0) -> Tensor:
-    """Compute discriminator BCE loss for real and fake logits, with optional real-label smoothing."""
+    """
+    Chức năng:
+        Loss của D: phân biệt ảnh thật (nhãn `real_label`) với ảnh giả (nhãn 0).
+
+    Lưu ý kỹ thuật:
+        - `real_label = 0.9` (one-sided label smoothing) giúp D bớt quá tự tin; cấu hình qua `[model].label_smoothing`.
+    """
     real_targets = torch.full_like(real_logits, real_label)
     fake_targets = torch.zeros_like(fake_logits)
     return F.binary_cross_entropy_with_logits(real_logits, real_targets) + F.binary_cross_entropy_with_logits(
@@ -20,13 +26,22 @@ def discriminator_loss(real_logits: Tensor, fake_logits: Tensor, real_label: flo
 
 
 def generator_loss(fake_logits: Tensor) -> Tensor:
-    """Compute the non-saturating generator BCE loss."""
+    """
+    Chức năng:
+        Loss của G dạng non-saturating: G muốn D gán nhãn 1 cho ảnh giả.
+
+    Lưu ý kỹ thuật:
+        - Không dùng dạng minimax gốc `log(1 - D(G(z)))`: gradient gần như bằng 0 lúc đầu train.
+    """
     real_targets = torch.ones_like(fake_logits)
     return F.binary_cross_entropy_with_logits(fake_logits, real_targets)
 
 
 def build(cfg: ExperimentConfig) -> tuple[DCGAN, dict[str, torch.optim.Optimizer]]:
-    """Build and initialize the DCGAN and its separate generator/discriminator optimizers."""
+    """
+    Chức năng:
+        Dựng DCGAN + 2 optimizer (G, D).
+    """
     model_kwargs = {key: cfg.model[key] for key in ("nz", "ngf", "ndf") if key in cfg.model}
     model = DCGAN(**model_kwargs)
     model.apply(weights_init)
@@ -39,7 +54,16 @@ def build(cfg: ExperimentConfig) -> tuple[DCGAN, dict[str, torch.optim.Optimizer
 
 def train_step(model: DCGAN, batch: Tensor, optimizers: dict[str, torch.optim.Optimizer],
                scaler: torch.amp.GradScaler, step: int, cfg: ExperimentConfig) -> dict[str, float]:
-    """Update D once and G once on a real image batch [B, 3, 64, 64]."""
+    """
+    Chức năng:
+        Một bước GAN: cập nhật D một lần, rồi G một lần, trên batch ảnh thật `[B, 3, 64, 64]`.
+
+    Lưu ý kỹ thuật:
+        - `fake.detach()` ở bước D; nếu quên, gradient của D chảy vào G.
+        - Theo dõi `d_fake`: nếu tiến về 0 và đứng yên lâu thì D đang thắng tuyệt đối; nếu ảnh mẫu giống hệt nhau
+          thì là mode collapse. Cả hai đều cần nêu trong báo cáo (liên quan chỉ số đa dạng LPIPS).
+        - Dùng chung một `GradScaler` cho G và D vẫn được, vì `scaler.update()` gọi một lần cuối bước.
+    """
     model.train()
     opt_d, opt_g = optimizers["d"], optimizers["g"]
     batch_size = batch.shape[0]
