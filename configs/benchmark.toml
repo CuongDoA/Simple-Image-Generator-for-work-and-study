@@ -1,16 +1,36 @@
 # Shared evaluation settings for ALL models (CLAUDE.md, "Benchmark rules").
 # Change only by PR, then re-run the benchmark for every model.
+# Every key is read by gen.common.config.BenchmarkConfig; an unknown key is an error (typos must not change a run).
 [benchmark]
+# Seed for every random choice at evaluation time (noise for FID/LPIPS/speed, LPIPS pairs, sample grids).
+# Different from the training seed 42 on purpose: the evaluation noise is never the noise seen during training.
 eval_seed = 2026
+
+# FID: 10k generated images vs. fixed statistics of the full CelebA test split (19,962 images).
+# 10k is the usual compromise: FID is biased upwards for small N, 50k would take DDPM (T=1000) several days.
 fid_num_samples = 10000
+# Images per sample() call while generating for FID. Does not change the result (same noise stream), only speed/VRAM.
+# If DDPM or InceptionV3 runs out of memory on 8 GB, lower it for ALL models (e.g. 125).
 fid_batch_size = 250
+# Computed once by `python -m gen.eval.benchmark --reference-stats`, shared through the team drive (gitignored).
 fid_stats_path = "data/fid_stats/celeba64_test.npz"
+
+# Speed: batch 1 = latency of one image, batch 64 = throughput. fp32, eval mode, inference_mode.
 speed_batch_sizes = [1, 64]
+# 3 warm-up calls absorb cuDNN autotune and first allocations; 10 timed calls give a mean and a spread.
+# DDPM at batch 64 x 1000 steps x 13 calls is slow: lower speed_runs for ALL models, never only for DDPM.
 speed_warmup = 3
 speed_runs = 10
+
+# Diversity: mean LPIPS (AlexNet, the "metric" variant recommended by the LPIPS authors) over 2,000 random distinct
+# pairs from 1,000 generated images. 1,000 images keep DDPM affordable; 2,000 pairs give a standard error ~ std/45.
 lpips_net = "alex"
 lpips_num_images = 1000
 lpips_num_pairs = 2000
+
+# Extension (gen.interpolate): 8 interpolation strips of 10 frames per model.
 interp_pairs = 8
 interp_steps = 10
+
+# results.csv / results.md and the 64-image sample grids. Older results are backed up with a timestamp.
 output_dir = "outputs/benchmark"
