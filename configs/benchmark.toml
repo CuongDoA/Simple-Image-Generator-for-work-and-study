@@ -6,9 +6,10 @@
 # Different from the training seed 42 on purpose: the evaluation noise is never the noise seen during training.
 eval_seed = 2026
 
-# FID: 10k generated images vs. fixed statistics of the full CelebA test split (19,962 images).
-# 10k is the usual compromise: FID is biased upwards for small N, 50k would take DDPM (T=1000) several days.
-fid_num_samples = 10000
+# FID: 5k generated images vs. fixed statistics of the full CelebA test split (19,962 images).
+# Team decision 2026-12-17 (report deadline): 10k -> 5k for ALL models, because DDPM (T=1000) needs ~5.8 h for 10k.
+# FID is biased upwards for small N, so these FIDs compare the three models with each other, not with papers (10k/50k).
+fid_num_samples = 5000
 # Images per sample() call while generating for FID. Does not change the result (same noise stream), only speed/VRAM.
 # If DDPM or InceptionV3 runs out of memory on 8 GB, lower it for ALL models (e.g. 125).
 fid_batch_size = 250
@@ -17,15 +18,17 @@ fid_stats_path = "data/fid_stats/celeba64_test.npz"
 
 # Speed: batch 1 = latency of one image, batch 64 = throughput. fp32, eval mode, inference_mode.
 speed_batch_sizes = [1, 64]
-# 3 warm-up calls absorb cuDNN autotune and first allocations; 10 timed calls give a mean and a spread.
-# DDPM at batch 64 x 1000 steps x 13 calls is slow: lower speed_runs for ALL models, never only for DDPM.
-speed_warmup = 3
-speed_runs = 10
+# 1 warm-up call absorbs cuDNN autotune and first allocations; 3 timed calls give a mean and a spread.
+# Team decision 2026-12-17: 3/10 -> 1/3 for ALL models (DDPM at batch 64 x 1000 steps x 13 calls took ~29 min).
+# Never lower these only for DDPM.
+speed_warmup = 1
+speed_runs = 3
 
 # Diversity: mean LPIPS (AlexNet, the "metric" variant recommended by the LPIPS authors) over 2,000 random distinct
-# pairs from 1,000 generated images. 1,000 images keep DDPM affordable; 2,000 pairs give a standard error ~ std/45.
+# pairs from 500 generated images (team decision 2026-12-17: 1,000 -> 500 for ALL models to keep DDPM affordable;
+# 500 images still give 124,750 distinct pairs). 2,000 pairs give a standard error ~ std/45.
 lpips_net = "alex"
-lpips_num_images = 1000
+lpips_num_images = 500
 lpips_num_pairs = 2000
 
 # Extension (gen.interpolate): 8 interpolation strips of 10 frames per model.

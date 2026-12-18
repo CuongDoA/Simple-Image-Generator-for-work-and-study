@@ -42,5 +42,5 @@ def test_benchmark_config_is_internally_consistent() -> None:
 
     assert b["lpips_num_pairs"] <= n * (n - 1) // 2
     assert {1, 64} <= set(b["speed_batch_sizes"])
-    assert b["fid_num_samples"] >= 10_000  # FID is biased upward for small N; the team agreed on 10k
+    assert b["fid_num_samples"] >= 5_000  # FID is biased upward for small N; team decision 2026-12-17: 5k for all
     assert b["eval_seed"] not in {c["experiment"]["seed"] for c in map(_load, MODEL_CONFIGS.values())}

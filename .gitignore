@@ -44,6 +44,10 @@ credentials*.json
 /logs/
 *.log
 
+# Archives (Kaggle bundles / downloads) anywhere; stray result images at the repo root
+*.zip
+/*.png
+
 # Weights / arrays anywhere in the tree
 *.pt
 *.pth

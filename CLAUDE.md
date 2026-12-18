@@ -61,13 +61,14 @@ Dependency direction (one way only):
 All values live in `configs/benchmark.toml`; change them only by PR and re-run every model.
 - Seeds: training seed `42` in every model config; evaluation seed `2026`.
 - **FID**: InceptionV3 pool3 (2048-d) features from `torchmetrics`/`torch-fidelity`; reference statistics computed **once** from the full
-  CelebA test split with the shared transform and stored in `data/fid_stats/celeba64_test.npz`; **10,000** generated images per model.
+  CelebA test split with the shared transform and stored in `data/fid_stats/celeba64_test.npz`; **5,000** generated images per model
+  (team decision 2026-12-17, report deadline: was 10,000; FIDs compare our three models, not papers).
   Images go to the extractor as `uint8` RGB; the extractor resizes to 299 itself. Never compare FIDs computed with different settings.
-- **Speed**: `ms/image` at batch **1** and **64**, fp32, `model.eval()` + `torch.inference_mode()`, 3 warm-up runs, 10 timed runs,
+- **Speed**: `ms/image` at batch **1** and **64**, fp32, `model.eval()` + `torch.inference_mode()`, 1 warm-up run, 3 timed runs (was 3/10 until 2026-12-17),
   `torch.cuda.synchronize()` around timing, peak VRAM via `torch.cuda.max_memory_allocated()` after `reset_peak_memory_stats()`.
   DDPM is timed with its full sampler (T=1000); a DDIM variant may be reported as an extra row, never instead.
   Plug the laptop in and use the same power mode for all models (thermals change speed).
-- **Diversity**: mean LPIPS (AlexNet) over **2,000** random distinct pairs drawn from **1,000** generated images (seeded). Higher = more diverse.
+- **Diversity**: mean LPIPS (AlexNet) over **2,000** random distinct pairs drawn from **500** generated images (seeded; was 1,000 until 2026-12-17). Higher = more diverse.
 - **Training budget** (team decision 2026-11-30): every model trains for the full epoch count in its config
   (VAE 20, DCGAN 20, DDPM 30) — budgets are *not* equalised. Compute cost is compared instead: every checkpoint records
   cumulative GPU wall-clock (`train_seconds`) and peak training VRAM (`train_peak_vram_mb`), and every benchmark row reports

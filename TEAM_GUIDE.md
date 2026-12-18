@@ -39,7 +39,8 @@ Mọi người dùng **cùng một bản CelebA** và **cùng một cách tiền
   data/celeba/list_eval_partition.txt  list_attr_celeba.txt  identity_CelebA.txt
   data/celeba/list_bbox_celeba.txt     list_landmarks_align_celeba.txt
   ```
-- `data/` bị gitignore: **không commit dataset**.
+- Cách khác: repo đã có sẵn các CSV trong `gen/data/`, chỉ cần đặt ảnh vào `gen/data/img_align_celeba/`.
+- `data/` và ảnh CelebA bị gitignore: **không commit dataset**.
 
 ## 3. Việc của bạn (A: VAE, B: DCGAN)
 
@@ -99,4 +100,4 @@ Hết VRAM (`CUDA out of memory`): giảm `batch_size` trong config của bạn 
 .venv\Scripts\python -m gen.interpolate    --ckpt vae=... --ckpt dcgan=... --ckpt ddpm=...
 ```
 Kết quả: `outputs/benchmark/results.{csv,md}` + lưới ảnh mẫu; `outputs/interpolation/<model>.png`.
-Mọi thông số đo nằm trong `configs/benchmark.toml` (10.000 ảnh FID, batch 1 & 64, 2.000 cặp LPIPS, seed 2026).
+Mọi thông số đo nằm trong `configs/benchmark.toml` (5.000 ảnh FID, batch 1 & 64, 2.000 cặp LPIPS từ 500 ảnh, seed 2026).

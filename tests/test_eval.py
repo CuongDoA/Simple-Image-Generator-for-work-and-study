@@ -92,7 +92,7 @@ def test_load_benchmark_config_matches_the_toml() -> None:
     assert cfg.speed_batch_sizes == (1, 64)
     assert cfg.fid_stats_path == Path("data/fid_stats/celeba64_test.npz")
     got = (cfg.fid_num_samples, cfg.lpips_num_images, cfg.lpips_num_pairs, cfg.eval_seed)
-    assert got == (10_000, 1_000, 2_000, 2026)
+    assert got == (5_000, 500, 2_000, 2026)
 
 
 def test_markdown_report_has_one_row_per_model_and_the_measurement_settings() -> None:
